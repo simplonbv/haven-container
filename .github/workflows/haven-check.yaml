@@ -1,0 +1,86 @@
+name: Haven check
+
+# Creates a k3d cluster (k3d/cluster.yaml), deploys the chart and runs the
+# Haven Compliancy Checker. Fails when any check that is not listed in
+# ci/allowed-failures.txt does not pass, including checks new to Haven.
+#
+# Runs on Linux: GitHub's hosted macOS runners cannot run Docker (no nested
+# virtualization). Locally, macOS works the same via Colima.
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, to catch new Haven checker or Kubernetes releases.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haven-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  haven-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: azure/setup-helm@v5.1.0
+
+      - name: Install k3d and Haven checker
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install k3d
+          brew tap commonground/haven https://gitlab.com/commonground/haven/homebrew-haven.git
+          brew trust commonground/haven || true
+          brew install commonground/haven/haven
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+
+      - name: Show versions
+        run: |
+          k3d version
+          helm version
+          kubectl version --client
+          haven version
+
+      - name: Create cluster and deploy chart
+        run: ./scripts/cluster-up.sh
+
+      - name: Run Haven Compliancy Checker
+        run: |
+          mkdir -p results
+          haven check -o json -l results/haven.log > results/haven.json
+          jq -r '.CompliancyChecks.Results[] | "\(.Result)\t\(.Name)\t\(.Label)"' results/haven.json
+
+      - name: Check for regressions
+        run: ./scripts/haven-regression.sh results/haven.json | tee results/regression.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/regression.txt ]; then
+            {
+              echo '## Haven regression check'
+              echo '```'
+              cat results/regression.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p results
+          kubectl get pods -A -o wide > results/pods.txt 2>&1 || true
+          kubectl get events -A --sort-by=.lastTimestamp > results/events.txt 2>&1 || true
+          kubectl describe pods -n haven > results/describe-haven.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: haven-results
+          path: results/
+          if-no-files-found: ignore
