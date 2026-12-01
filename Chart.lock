@@ -1,0 +1,24 @@
+dependencies:
+- name: metrics-server
+  repository: https://kubernetes-sigs.github.io/metrics-server/
+  version: 3.14.0
+- name: cert-manager
+  repository: https://charts.jetstack.io
+  version: v1.21.3
+- name: loki
+  repository: https://grafana.github.io/helm-charts
+  version: 7.7.0
+- name: fluent-bit
+  repository: https://fluent.github.io/helm-charts
+  version: 0.59.0
+- name: seaweedfs
+  repository: https://seaweedfs.github.io/seaweedfs/helm
+  version: 4.56.0
+- name: seaweedfs-csi-driver
+  repository: https://seaweedfs.github.io/seaweedfs-csi-driver/helm
+  version: 0.2.48
+- name: traefik
+  repository: https://traefik.github.io/charts
+  version: 43.0.0
+digest: sha256:cd5afffbc963ee52f87dab43ee9ba6ac0e0c702009211692a83a32a5d6f223ed
+generated: "2026-12-01T14:16:10.846575+01:00"

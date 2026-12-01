@@ -1,0 +1,11 @@
+# Helm dependency archives; restore with `helm dependency build` (Chart.lock is committed)
+charts/*.tgz
+
+# Packaged chart output
+*.tgz
+
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

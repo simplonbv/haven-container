@@ -1,0 +1,209 @@
+# Haven add-ons for an Apple "container cluster" (kind-based) Kubernetes cluster.
+#
+# Install into its own namespace:
+#   helm dependency build ./haven-container
+#   helm upgrade --install haven ./haven-container -n haven --create-namespace --wait --timeout 15m
+
+# -----------------------------------------------------------------------------
+# Haven check: "Metrics-server is running"
+# -----------------------------------------------------------------------------
+metrics-server:
+  enabled: true
+  fullnameOverride: metrics-server
+  args:
+    # Kubelets in container cluster nodes use self-signed serving certificates.
+    - --kubelet-insecure-tls
+    - --kubelet-preferred-address-types=InternalIP,Hostname
+
+# -----------------------------------------------------------------------------
+# Haven check: "Automated HTTPS certificate provisioning"
+# -----------------------------------------------------------------------------
+cert-manager:
+  enabled: true
+  fullnameOverride: cert-manager
+  crds:
+    enabled: true
+    keep: true
+
+# ClusterIssuers created by this chart (post-install hook, needs cert-manager).
+issuers:
+  # Self-signed root CA + CA issuer named "haven-ca". Use it from an Ingress with
+  #   cert-manager.io/cluster-issuer: haven-ca
+  ca:
+    enabled: true
+    name: haven-ca
+    commonName: Haven container cluster CA
+  # Optional Let's Encrypt issuer (only useful when the cluster is reachable
+  # from the internet over HTTP). Set an email to enable it.
+  letsencrypt:
+    enabled: false
+    name: letsencrypt
+    email: ""
+    server: https://acme-v02.api.letsencrypt.org/directory
+    ingressClassName: traefik
+
+# -----------------------------------------------------------------------------
+# Haven check: "Log aggregation is running"
+# Loki stores the logs, Fluent Bit ships all container logs from every node.
+# -----------------------------------------------------------------------------
+loki:
+  enabled: true
+  fullnameOverride: loki
+  deploymentMode: SingleBinary
+  loki:
+    auth_enabled: false
+    commonConfig:
+      replication_factor: 1
+    storage:
+      type: filesystem
+    schemaConfig:
+      configs:
+        - from: "2024-04-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+    limits_config:
+      retention_period: 168h
+    compactor:
+      retention_enabled: true
+      delete_request_store: filesystem
+  singleBinary:
+    replicas: 1
+    persistence:
+      # Logs are stored on a SeaweedFS volume (provided by this chart).
+      enabled: true
+      storageClass: seaweedfs
+      size: 10Gi
+      accessModes:
+        - ReadWriteOnce
+  read:
+    replicas: 0
+  write:
+    replicas: 0
+  backend:
+    replicas: 0
+  gateway:
+    enabled: false
+  chunksCache:
+    enabled: false
+  resultsCache:
+    enabled: false
+  lokiCanary:
+    enabled: false
+  test:
+    enabled: false
+  minio:
+    enabled: false
+  ruler:
+    enabled: false
+
+fluent-bit:
+  enabled: true
+  fullnameOverride: fluent-bit
+  tolerations:
+    - operator: Exists
+  config:
+    outputs: |
+      [OUTPUT]
+          Name                   loki
+          Match                  kube.*
+          Host                   loki
+          Port                   3100
+          labels                 job=fluent-bit
+          label_keys             $kubernetes['namespace_name'],$kubernetes['pod_name'],$kubernetes['container_name']
+          remove_keys            kubernetes,stream
+          auto_kubernetes_labels off
+          line_format            json
+
+      [OUTPUT]
+          Name                   loki
+          Match                  host.*
+          Host                   loki
+          Port                   3100
+          labels                 job=fluent-bit-systemd
+
+# -----------------------------------------------------------------------------
+# Haven check: "ReadWriteMany persistent volumes support"
+# SeaweedFS provides a distributed filesystem; its CSI driver mounts it with
+# FUSE (the container cluster kernel has FUSE but no NFS client).
+# -----------------------------------------------------------------------------
+seaweedfs:
+  enabled: true
+  fullnameOverride: seaweedfs
+  master:
+    replicas: 1
+    data:
+      type: hostPath
+      hostPathPrefix: /var/lib/seaweedfs
+    logs:
+      type: emptyDir
+  volume:
+    replicas: 1
+    dataDirs:
+      - name: data
+        type: hostPath
+        hostPathPrefix: /var/lib/seaweedfs
+        maxVolumes: 0
+  filer:
+    replicas: 1
+    data:
+      type: hostPath
+      hostPathPrefix: /var/lib/seaweedfs
+    logs:
+      type: emptyDir
+    s3:
+      enabled: false
+
+seaweedfs-csi-driver:
+  enabled: true
+  nameOverride: seaweedfs-csi
+  # <fullnameOverride of seaweedfs>-filer.<namespace>:8888. Override when
+  # installing into a namespace other than "haven".
+  seaweedfsFiler: seaweedfs-filer.haven.svc:8888
+  storageClassName: seaweedfs
+  isDefaultStorageClass: true
+
+# -----------------------------------------------------------------------------
+# Ingress controller. Also counts towards "Automated HTTPS certificate
+# provisioning"; use cert-manager issuers above for the certificates.
+# -----------------------------------------------------------------------------
+traefik:
+  enabled: true
+  fullnameOverride: traefik
+  ingressClass:
+    enabled: true
+    isDefaultClass: true
+    name: traefik
+  # container cluster has no LoadBalancer implementation; expose Traefik on
+  # fixed NodePorts so the Mac can reach it at <node-ip>:30080 / :30443.
+  service:
+    spec:
+      type: NodePort
+  ports:
+    web:
+      nodePort: 30080
+    websecure:
+      nodePort: 30443
+  # Traefik dashboard at http://traefik.localhost:8080/dashboard/ (update the
+  # host here if you change localAccess.domain)
+  ingressRoute:
+    dashboard:
+      enabled: true
+      matchRule: Host(`traefik.localhost`)
+      entryPoints: ["web"]
+
+# -----------------------------------------------------------------------------
+# Easy access to internal services from the Mac via http://<name>.localhost
+# (an Ingress per entry; Traefik routes on the Host header). See README for
+# forwarding localhost to Traefik's NodePort.
+# -----------------------------------------------------------------------------
+localAccess:
+  enabled: true
+  domain: localhost
+  services:
+    - name: loki          # -> http://loki.localhost
+      service: loki
+      port: 3100

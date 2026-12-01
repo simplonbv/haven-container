@@ -1,0 +1,77 @@
+{{- if index .Values "cert-manager" "enabled" }}
+{{- if .Values.issuers.ca.enabled }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.issuers.ca.name }}-selfsigned
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+  annotations:
+    {{- include "haven-container.issuerHook" . | nindent 4 }}
+    helm.sh/hook-weight: "0"
+spec:
+  selfSigned: {}
+---
+# Root CA certificate. Lives in cert-manager's cluster resource namespace
+# (the release namespace) so the CA ClusterIssuer can read its secret.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.issuers.ca.name }}-root
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+  annotations:
+    {{- include "haven-container.issuerHook" . | nindent 4 }}
+    helm.sh/hook-weight: "1"
+spec:
+  isCA: true
+  commonName: {{ .Values.issuers.ca.commonName | quote }}
+  secretName: {{ .Values.issuers.ca.name }}-root
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ .Values.issuers.ca.name }}-selfsigned
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.issuers.ca.name }}
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+  annotations:
+    {{- include "haven-container.issuerHook" . | nindent 4 }}
+    helm.sh/hook-weight: "2"
+spec:
+  ca:
+    secretName: {{ .Values.issuers.ca.name }}-root
+{{- end }}
+{{- if .Values.issuers.letsencrypt.enabled }}
+{{- if not .Values.issuers.letsencrypt.email }}
+{{- fail "issuers.letsencrypt.email is required when issuers.letsencrypt.enabled is true" }}
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.issuers.letsencrypt.name }}
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+  annotations:
+    {{- include "haven-container.issuerHook" . | nindent 4 }}
+spec:
+  acme:
+    email: {{ .Values.issuers.letsencrypt.email | quote }}
+    server: {{ .Values.issuers.letsencrypt.server | quote }}
+    privateKeySecretRef:
+      name: {{ .Values.issuers.letsencrypt.name }}-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ .Values.issuers.letsencrypt.ingressClassName | quote }}
+{{- end }}
+{{- end }}
