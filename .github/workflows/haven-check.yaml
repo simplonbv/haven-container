@@ -1,8 +1,8 @@
 name: Haven check
 
 # Creates a k3d cluster (k3d/cluster.yaml), deploys the chart and runs the
-# Haven Compliancy Checker. Fails when a check listed in
-# ci/expected-passing.txt no longer passes.
+# Haven Compliancy Checker. Fails when any check that is not listed in
+# ci/allowed-failures.txt does not pass, including checks new to Haven.
 #
 # Runs on Linux: GitHub's hosted macOS runners cannot run Docker (no nested
 # virtualization). Locally, macOS works the same via Colima.

@@ -1,0 +1,9 @@
+# Haven compliancy checks (by JSON "Name") that are allowed not to report YES
+# on the k3d cluster from k3d/cluster.yaml with this chart installed.
+#
+# Every other check must report YES, including checks added by future Haven
+# releases, so a new failing check fails CI immediately. Remove an entry once
+# its check passes.
+
+# All nodes run on a single host, so there is only one availability zone.
+multiaz

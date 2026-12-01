@@ -127,9 +127,10 @@ helm upgrade --install haven . -n haven --create-namespace --wait --timeout 15m 
 
 - **Lint**: `helm lint --strict`, `helm template` and markdownlint-cli2.
 - **Haven check**: creates the k3d cluster on `ubuntu-latest`, deploys the
-  chart, runs `haven check` and fails when a check listed in
-  [ci/expected-passing.txt](ci/expected-passing.txt) no longer passes. Runs on
-  pull requests, pushes to `main`, and weekly.
+  chart, runs `haven check` and fails when any check does not pass unless it
+  is listed in [ci/allowed-failures.txt](ci/allowed-failures.txt) (currently
+  only `multiaz`). Checks added by new Haven releases must pass too, so they
+  fail CI immediately. Runs on pull requests, pushes to `main`, and weekly.
 
 ## Notes
 
