@@ -8,8 +8,6 @@ name: Haven check
 # virtualization). Locally, macOS works the same via Colima.
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -28,9 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@v5.1.0
 
       - name: Install k3d and Haven checker
         run: |
@@ -80,7 +78,7 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp > results/events.txt 2>&1 || true
           kubectl describe pods -n haven > results/describe-haven.txt 2>&1 || true
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: haven-results
