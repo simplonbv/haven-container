@@ -1,0 +1,17 @@
+# Overrides for an Apple "container cluster" (kind-based) instead of k3d:
+#
+#   helm upgrade --install haven . -n haven --create-namespace --wait \
+#     -f values-container-cluster.yaml
+#   ./scripts/local-ingress.sh start
+#
+# container cluster has no LoadBalancer implementation, so Traefik uses fixed
+# NodePorts and scripts/local-ingress.sh forwards localhost to them.
+traefik:
+  service:
+    spec:
+      type: NodePort
+  ports:
+    web:
+      nodePort: 30080
+    websecure:
+      nodePort: 30443

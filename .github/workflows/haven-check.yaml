@@ -1,12 +1,11 @@
 name: Haven check
 
-# Deploys the chart to a fresh Apple container cluster and runs the Haven
-# Compliancy Checker. Fails when a check listed in ci/expected-passing.txt
-# no longer passes.
+# Creates a k3d cluster (k3d/cluster.yaml), deploys the chart and runs the
+# Haven Compliancy Checker. Fails when a check listed in
+# ci/expected-passing.txt no longer passes.
 #
-# Apple container needs Apple silicon, macOS 26 and Virtualization.framework.
-# Override the runner with the repository variable MACOS_RUNNER (a JSON
-# string or array of labels, e.g. '["self-hosted","macOS","ARM64"]').
+# Runs on Linux: GitHub's hosted macOS runners cannot run Docker (no nested
+# virtualization). Locally, macOS works the same via Colima.
 
 on:
   push:
@@ -24,53 +23,38 @@ concurrency:
   group: haven-check-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CLUSTER: haven-ci
-
 jobs:
   haven-check:
-    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-26"') }}
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install tools
+      - uses: azure/setup-helm@v5
+
+      - name: Install k3d and Haven checker
         run: |
-          brew update --quiet
-          brew install container helm kubectl jq
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install k3d
           brew tap commonground/haven https://gitlab.com/commonground/haven/homebrew-haven.git
           brew trust commonground/haven || true
           brew install commonground/haven/haven
-          container --version
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+
+      - name: Show versions
+        run: |
+          k3d version
           helm version
+          kubectl version --client
           haven version
 
-      - name: Start container system
-        run: container system start --enable-kernel-install
-
-      - name: Create cluster
-        run: |
-          container cluster delete --name "$CLUSTER" 2>/dev/null || true
-          container cluster create --name "$CLUSTER" \
-            --cpus 2 --memory 2g \
-            --workers count=3,cpus=2,memory=2g
-          kubectl config use-context "$CLUSTER"
-          kubectl wait --for=condition=Ready nodes --all --timeout=5m
-          kubectl get nodes -o wide
-
-      - name: Deploy chart
-        run: |
-          ./scripts/helm-deps.sh
-          helm upgrade --install haven . \
-            --namespace haven --create-namespace \
-            --wait --timeout 20m
-          kubectl get pods -A
+      - name: Create cluster and deploy chart
+        run: ./scripts/cluster-up.sh
 
       - name: Run Haven Compliancy Checker
         run: |
           mkdir -p results
-          # CNCF conformance is skipped by the checker for this platform anyway.
-          haven check --cncf=false -o json -l results/haven.log > results/haven.json
+          haven check -o json -l results/haven.log > results/haven.json
           jq -r '.CompliancyChecks.Results[] | "\(.Result)\t\(.Name)\t\(.Label)"' results/haven.json
 
       - name: Check for regressions
@@ -102,7 +86,3 @@ jobs:
           name: haven-results
           path: results/
           if-no-files-found: ignore
-
-      - name: Delete cluster
-        if: always()
-        run: container cluster delete --name "$CLUSTER" || true

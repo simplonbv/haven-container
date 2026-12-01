@@ -1,38 +1,63 @@
 # haven-container
 
-Helm chart that adds the platform services an Apple `container cluster`
-(kind-based) Kubernetes cluster needs to pass the
-[Haven Compliancy Checker](https://haven.commonground.nl/techniek/compliancy-checker).
+Helm chart and [k3d](https://k3d.io) cluster definition for a lightweight
+local Kubernetes environment that passes the
+[Haven Compliancy Checker](https://haven.commonground.nl/techniek/compliancy-checker)
+as far as a single machine allows. Works on Linux and macOS.
 
 | Haven check | Provided by |
 | --- | --- |
-| Metrics-server is running | `metrics-server` (with `--kubelet-insecure-tls`, kubelets use self-signed certs) |
-| Log aggregation is running | `loki` (single binary, filesystem) + `fluent-bit` DaemonSet shipping all container logs to Loki |
+| At least 3 master nodes | k3d: 3 k3s servers with embedded etcd |
+| At least 3 worker nodes | k3d: 3 k3s agents |
+| Node security (AppArmor/SELinux) | Host kernel: AppArmor on Ubuntu/Debian and in Colima's VM, SELinux on Fedora |
+| CNCF Kubernetes Conformance | k3s is a CNCF certified distribution; the checker recognises it |
+| Metrics-server is running | `metrics-server` |
+| Log aggregation is running | `loki` (single binary, on a `seaweedfs` volume) + `fluent-bit` DaemonSet |
 | Automated HTTPS certificate provisioning | `cert-manager` + `haven-ca` ClusterIssuer (self-signed root CA); optional Let's Encrypt issuer. `traefik` is the default IngressClass |
-| ReadWriteMany persistent volumes support | `seaweedfs` + `seaweedfs-csi-driver`, StorageClass `seaweedfs` (default). Uses FUSE, because the container cluster kernel has no NFS client |
+| ReadWriteMany persistent volumes support | `seaweedfs` + `seaweedfs-csi-driver`, StorageClass `seaweedfs` (default) |
 
-## Cluster requirements (not fixable by a chart)
+The one check that does not pass is **multiple availability zones**: every
+node runs on the same machine.
 
-Some checks depend on the cluster itself:
+## Requirements
 
-- **≥ 3 worker nodes**: create the cluster with `--workers 3`.
-- **≥ 3 master nodes**: `container cluster` creates a single control-plane node; there is no option for an HA control plane.
-- **Multiple availability zones**: all nodes run on one Mac, so there is only one real zone.
-- **Node security (SELinux/AppArmor/LKRG…)**: the Apple container kernel boots with `lsm=lockdown,capability,landlock,yama`. AppArmor is not compiled in, and SELinux is compiled in but not activated. This needs a custom kernel (`container system kernel set`).
+- Docker. On Linux use the native engine. On macOS use
+  [Colima](https://github.com/abiosoft/colima) (recommended, its Ubuntu VM has
+  AppArmor enabled), Docker Desktop or OrbStack.
+- `k3d`, `kubectl`, `helm`, and the `haven` checker.
 
-With this chart and 3 workers, every other check passes. The checks above stay `NO`.
-
-## Install
+macOS:
 
 ```bash
-container cluster create --name potj --workers 3
-helm dependency build ./haven-container
-helm upgrade --install haven ./haven-container -n haven --create-namespace --wait --timeout 15m
+brew install colima docker k3d helm kubectl
+colima start --cpu 4 --memory 8
 ```
 
-Install into the `haven` namespace, or set `seaweedfs-csi-driver.seaweedfsFiler`
-to `seaweedfs-filer.<namespace>.svc:8888`. `--wait` matters: the ClusterIssuers
-are post-install hooks and need the cert-manager webhook to be ready.
+Haven checker (macOS and Linux):
+
+```bash
+brew tap commonground/haven https://gitlab.com/commonground/haven/homebrew-haven.git
+brew trust commonground/haven
+brew install commonground/haven/haven
+```
+
+## Create the cluster
+
+```bash
+./scripts/cluster-up.sh
+```
+
+This:
+
+1. raises the inotify limits of the Docker host kernel if needed (all nodes
+   share one kernel; the default is too low for Fluent Bit on 6 nodes). On
+   Linux this uses `sudo`; on macOS it runs inside the Colima VM.
+2. creates the k3d cluster from [k3d/cluster.yaml](k3d/cluster.yaml): 3
+   servers, 3 agents, with k3s' own Traefik, metrics-server and local-path
+   storage disabled.
+3. installs the chart into the `haven` namespace.
+
+Remove the cluster with `k3d cluster delete haven`.
 
 ## Verify
 
@@ -40,34 +65,10 @@ are post-install hooks and need the cert-manager webhook to be ready.
 haven check
 ```
 
-## Using it
-
-HTTPS for an Ingress:
-
-```yaml
-metadata:
-  annotations:
-    cert-manager.io/cluster-issuer: haven-ca
-spec:
-  tls:
-    - hosts: [app.example.test]
-      secretName: app-tls
-```
-
-Shared volume: a PVC with `accessModes: [ReadWriteMany]` (StorageClass `seaweedfs` is the default).
-
 ## Local access via `*.localhost`
 
-Traefik is exposed on fixed NodePorts 30080 (HTTP) and 30443 (HTTPS). To reach
-it from the Mac at `localhost`, start a small forwarder container:
-
-```bash
-./haven-container/scripts/local-ingress.sh start   # also: stop, status
-```
-
-It forwards `127.0.0.1:8080` and `127.0.0.1:8443` to the control-plane node.
-Ports 80/443 aren't used because Apple `container` needs root for ports below 1024.
-Re-run `start` after recreating the cluster, because the node IP changes.
+k3d maps Traefik to `127.0.0.1:8080` (HTTP) and `127.0.0.1:8443` (HTTPS).
+Ports below 1024 would need root on macOS.
 
 | URL | Service |
 | --- | --- |
@@ -92,7 +93,48 @@ For your own apps, any Ingress with host `<name>.localhost` works the same way.
 
 Log queries use labels like `{kubernetes_namespace_name="default"}`.
 
+## Using it
+
+HTTPS for an Ingress:
+
+```yaml
+metadata:
+  annotations:
+    cert-manager.io/cluster-issuer: haven-ca
+spec:
+  tls:
+    - hosts: [app.example.test]
+      secretName: app-tls
+```
+
+Shared volume: a PVC with `accessModes: [ReadWriteMany]` (StorageClass `seaweedfs` is the default).
+
+## Apple container cluster
+
+The chart also works on an Apple `container cluster` (macOS 26 only), with
+fewer passing checks: one control-plane node, no AppArmor/SELinux in the
+Apple kernel, and the checker does not recognise the platform for CNCF.
+
+```bash
+container cluster create --name potj --workers 3
+./scripts/helm-deps.sh
+helm upgrade --install haven . -n haven --create-namespace --wait --timeout 15m \
+  -f values-container-cluster.yaml
+./scripts/local-ingress.sh start
+```
+
+## CI
+
+- **Lint**: `helm lint --strict`, `helm template` and markdownlint-cli2.
+- **Haven check**: creates the k3d cluster on `ubuntu-latest`, deploys the
+  chart, runs `haven check` and fails when a check listed in
+  [ci/expected-passing.txt](ci/expected-passing.txt) no longer passes. Runs on
+  pull requests, pushes to `main`, and weekly.
+
 ## Notes
 
+- Install into the `haven` namespace, or set `seaweedfs-csi-driver.seaweedfsFiler`
+  to `seaweedfs-filer.<namespace>.svc:8888`. `--wait` matters: the ClusterIssuers
+  are post-install hooks and need the cert-manager webhook to be ready.
 - Loki stores logs on a 10Gi `seaweedfs` PersistentVolume (7-day retention); see `loki.singleBinary.persistence`. Changing persistence settings on an existing install requires `kubectl -n haven delete sts loki` before `helm upgrade`, because StatefulSet volume templates are immutable.
 - SeaweedFS keeps its data in hostPaths under `/var/lib/seaweedfs` on the nodes it runs on.

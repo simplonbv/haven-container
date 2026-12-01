@@ -1,0 +1,33 @@
+# k3d cluster for the haven-container chart.
+#
+#   k3d cluster create --config k3d/cluster.yaml
+#
+# 3 servers (HA control plane with embedded etcd) + 3 agents (workers).
+# k3s' bundled Traefik, metrics-server and local-path storage are disabled;
+# the chart installs Traefik, metrics-server and SeaweedFS instead.
+# Traefik is reachable from the host on 127.0.0.1:8080 (HTTP) / 8443 (HTTPS).
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: haven
+servers: 3
+agents: 3
+image: rancher/k3s:v1.37.2-k3s1
+ports:
+  - port: 127.0.0.1:8080:80
+    nodeFilters: [loadbalancer]
+  - port: 127.0.0.1:8443:443
+    nodeFilters: [loadbalancer]
+options:
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik
+        nodeFilters: [server:*]
+      - arg: --disable=metrics-server
+        nodeFilters: [server:*]
+      # SeaweedFS (from the chart) is the only, default StorageClass.
+      - arg: --disable=local-storage
+        nodeFilters: [server:*]
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

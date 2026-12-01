@@ -103,6 +103,16 @@ loki:
 fluent-bit:
   enabled: true
   fullnameOverride: fluent-bit
+  # containerd writes container logs under /var/log; k3d nodes have no
+  # /etc/machine-id, so don't mount it (chart default).
+  daemonSetVolumes:
+    - name: varlog
+      hostPath:
+        path: /var/log
+  daemonSetVolumeMounts:
+    - name: varlog
+      mountPath: /var/log
+      readOnly: true
   tolerations:
     - operator: Exists
   config:
@@ -164,6 +174,7 @@ seaweedfs-csi-driver:
   # installing into a namespace other than "haven".
   seaweedfsFiler: seaweedfs-filer.haven.svc:8888
   storageClassName: seaweedfs
+  # The only StorageClass (k3d/cluster.yaml disables k3s' local-path).
   isDefaultStorageClass: true
 
 # -----------------------------------------------------------------------------
@@ -177,16 +188,11 @@ traefik:
     enabled: true
     isDefaultClass: true
     name: traefik
-  # container cluster has no LoadBalancer implementation; expose Traefik on
-  # fixed NodePorts so the Mac can reach it at <node-ip>:30080 / :30443.
+  # LoadBalancer service: k3s' ServiceLB binds ports 80/443 on the nodes and
+  # k3d maps them to 127.0.0.1:8080/8443 on the host (see k3d/cluster.yaml).
   service:
     spec:
-      type: NodePort
-  ports:
-    web:
-      nodePort: 30080
-    websecure:
-      nodePort: 30443
+      type: LoadBalancer
   # Traefik dashboard at http://traefik.localhost:8080/dashboard/ (update the
   # host here if you change localAccess.domain)
   ingressRoute:
@@ -197,13 +203,12 @@ traefik:
 
 # -----------------------------------------------------------------------------
 # Easy access to internal services from the Mac via http://<name>.localhost
-# (an Ingress per entry; Traefik routes on the Host header). See README for
-# forwarding localhost to Traefik's NodePort.
+# (an Ingress per entry; Traefik routes on the Host header).
 # -----------------------------------------------------------------------------
 localAccess:
   enabled: true
   domain: localhost
   services:
-    - name: loki          # -> http://loki.localhost
+    - name: loki          # -> http://loki.localhost:8080
       service: loki
       port: 3100
