@@ -1,0 +1,108 @@
+name: Haven check
+
+# Deploys the chart to a fresh Apple container cluster and runs the Haven
+# Compliancy Checker. Fails when a check listed in ci/expected-passing.txt
+# no longer passes.
+#
+# Apple container needs Apple silicon, macOS 26 and Virtualization.framework.
+# Override the runner with the repository variable MACOS_RUNNER (a JSON
+# string or array of labels, e.g. '["self-hosted","macOS","ARM64"]').
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, to catch new Haven checker or Kubernetes releases.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haven-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CLUSTER: haven-ci
+
+jobs:
+  haven-check:
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-26"') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: |
+          brew update --quiet
+          brew install container helm kubectl jq
+          brew tap commonground/haven https://gitlab.com/commonground/haven/homebrew-haven.git
+          brew trust commonground/haven || true
+          brew install commonground/haven/haven
+          container --version
+          helm version
+          haven version
+
+      - name: Start container system
+        run: container system start --enable-kernel-install
+
+      - name: Create cluster
+        run: |
+          container cluster delete --name "$CLUSTER" 2>/dev/null || true
+          container cluster create --name "$CLUSTER" \
+            --cpus 2 --memory 2g \
+            --workers count=3,cpus=2,memory=2g
+          kubectl config use-context "$CLUSTER"
+          kubectl wait --for=condition=Ready nodes --all --timeout=5m
+          kubectl get nodes -o wide
+
+      - name: Deploy chart
+        run: |
+          ./scripts/helm-deps.sh
+          helm upgrade --install haven . \
+            --namespace haven --create-namespace \
+            --wait --timeout 20m
+          kubectl get pods -A
+
+      - name: Run Haven Compliancy Checker
+        run: |
+          mkdir -p results
+          # CNCF conformance is skipped by the checker for this platform anyway.
+          haven check --cncf=false -o json -l results/haven.log > results/haven.json
+          jq -r '.CompliancyChecks.Results[] | "\(.Result)\t\(.Name)\t\(.Label)"' results/haven.json
+
+      - name: Check for regressions
+        run: ./scripts/haven-regression.sh results/haven.json | tee results/regression.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f results/regression.txt ]; then
+            {
+              echo '## Haven regression check'
+              echo '```'
+              cat results/regression.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p results
+          kubectl get pods -A -o wide > results/pods.txt 2>&1 || true
+          kubectl get events -A --sort-by=.lastTimestamp > results/events.txt 2>&1 || true
+          kubectl describe pods -n haven > results/describe-haven.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: haven-results
+          path: results/
+          if-no-files-found: ignore
+
+      - name: Delete cluster
+        if: always()
+        run: container cluster delete --name "$CLUSTER" || true

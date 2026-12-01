@@ -1,0 +1,6 @@
+config:
+  default: true
+  # Long table rows and prose lines are fine.
+  MD013: false
+ignores:
+  - charts/**

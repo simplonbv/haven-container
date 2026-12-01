@@ -1,0 +1,15 @@
+# Haven compliancy checks (by JSON "Name") that must report YES on an Apple
+# container cluster with 3 workers and this chart installed. Anything else
+# (multiaz, hamasters, nodehardening, cncf) cannot pass on this platform; see
+# README.md. A check listed here that does not report YES is a regression.
+havenversion
+clusteradmin
+haworkers
+privatenetworking
+kubernetesversion
+rbac
+rwxvolumes
+autocerts
+logs
+metrics
+shavalidation

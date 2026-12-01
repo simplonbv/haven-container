@@ -5,7 +5,7 @@ Helm chart that adds the platform services an Apple `container cluster`
 [Haven Compliancy Checker](https://haven.commonground.nl/techniek/compliancy-checker).
 
 | Haven check | Provided by |
-|---|---|
+| --- | --- |
 | Metrics-server is running | `metrics-server` (with `--kubelet-insecure-tls`, kubelets use self-signed certs) |
 | Log aggregation is running | `loki` (single binary, filesystem) + `fluent-bit` DaemonSet shipping all container logs to Loki |
 | Automated HTTPS certificate provisioning | `cert-manager` + `haven-ca` ClusterIssuer (self-signed root CA); optional Let's Encrypt issuer. `traefik` is the default IngressClass |
@@ -70,9 +70,9 @@ Ports 80/443 aren't used because Apple `container` needs root for ports below 10
 Re-run `start` after recreating the cluster, because the node IP changes.
 
 | URL | Service |
-|---|---|
-| http://loki.localhost:8080 | Loki API, e.g. `/ready`, `/loki/api/v1/labels` |
-| http://traefik.localhost:8080/dashboard/ | Traefik dashboard |
+| --- | --- |
+| <http://loki.localhost:8080> | Loki API, e.g. `/ready`, `/loki/api/v1/labels` |
+| <http://traefik.localhost:8080/dashboard/> | Traefik dashboard |
 
 To expose more internal services, add entries to `localAccess.services` in `values.yaml`:
 
