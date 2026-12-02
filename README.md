@@ -74,6 +74,7 @@ Ports below 1024 would need root on macOS.
 | --- | --- |
 | <http://loki.localhost:8080> | Loki API, e.g. `/ready`, `/loki/api/v1/labels` |
 | <http://traefik.localhost:8080/dashboard/> | Traefik dashboard |
+| <http://headlamp.localhost:8080> | [Headlamp](https://headlamp.dev) Kubernetes web UI; log in with the token from `kubectl -n haven create token headlamp` |
 
 To expose more internal services, add entries to `localAccess.services` in `values.yaml`:
 
