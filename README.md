@@ -13,7 +13,7 @@ as far as a single machine allows. Works on Linux and macOS.
 | CNCF Kubernetes Conformance | k3s is a CNCF certified distribution; the checker recognises it |
 | Metrics-server is running | `metrics-server` |
 | Log aggregation is running | `loki` (single binary, on a `seaweedfs` volume) + `fluent-bit` DaemonSet |
-| Automated HTTPS certificate provisioning | `cert-manager` + `haven-ca` ClusterIssuer (self-signed root CA); optional Let's Encrypt issuer. `traefik` is the default IngressClass |
+| Automated HTTPS certificate provisioning | `cert-manager` (with Gateway API support) + `haven-ca` ClusterIssuer (self-signed root CA); optional Let's Encrypt issuer. `traefik` is the default IngressClass and the GatewayClass |
 | ReadWriteMany persistent volumes support | `seaweedfs` + `seaweedfs-csi-driver`, StorageClass `seaweedfs` (default) |
 
 The one check that does not pass is **multiple availability zones**: every
@@ -54,7 +54,8 @@ This:
    Linux this uses `sudo`; on macOS it runs inside the Colima VM.
 2. creates the k3d cluster from [k3d/cluster.yaml](k3d/cluster.yaml): 3
    servers, 3 agents, with k3s' own Traefik, metrics-server and local-path
-   storage disabled.
+   storage disabled. k3s installs the Gateway API CRDs (standard channel,
+   v1.6.3 with the pinned k3s image).
 3. installs the chart into the `haven` namespace.
 
 Remove the cluster with `k3d cluster delete haven`.
@@ -90,7 +91,41 @@ localAccess:
       port: 80
 ```
 
-For your own apps, any Ingress with host `<name>.localhost` works the same way.
+For your own apps, any Ingress, or Gateway listener, with host
+`<name>.localhost` works the same way.
+
+### The same URLs from inside the cluster
+
+Inside a pod, `*.localhost` normally means the pod itself. For names under
+the domains in `localAccess.clusterDomains` (default `potj.localhost`) a
+CoreDNS rewrite answers with the `traefik-cluster` Service instead, which
+listens on the host ports as well:
+
+| Service port | Traefik entrypoint |
+| --- | --- |
+| 80, 8080 | `web` |
+| 443, 8443 | `websecure` |
+
+So `https://app.potj.localhost:8443` works from pods exactly as from the
+host, which matters for URLs that must be identical for the browser and the
+backend, such as an OIDC issuer.
+
+```yaml
+localAccess:
+  clusterDomains:
+    - potj.localhost
+    - example.localhost
+```
+
+The rewrite lives in the k3s `coredns-custom` ConfigMap in `kube-system`,
+which this chart owns (`localAccess.coreDNSCustom`); put other CoreDNS
+customisations in this chart rather than in a second ConfigMap with that
+name.
+
+curl resolves every `*.localhost` name to loopback itself (RFC 6761) and
+never asks DNS, so from a pod use
+`curl --connect-to ::traefik-cluster.haven.svc.cluster.local:` for these
+names. Go, Python and most other runtimes use DNS and need nothing special.
 
 Log queries use labels like `{kubernetes_namespace_name="default"}`.
 
@@ -108,6 +143,65 @@ spec:
       secretName: app-tls
 ```
 
+HTTPS for a Gateway (Gateway API). Use GatewayClass `traefik` and Traefik's
+entrypoint ports for the listeners: **8000** for HTTP and **8443** for
+HTTPS (not 80/443). Routes from any namespace may attach, as far as the
+Gateway's `allowedRoutes` permits. With the annotation, cert-manager creates
+a Certificate for each HTTPS listener, named after its `certificateRefs`
+Secret and covering its `hostname`:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: app
+  annotations:
+    cert-manager.io/cluster-issuer: haven-ca
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 8000
+      hostname: app.potj.localhost
+    - name: https
+      protocol: HTTPS
+      port: 8443
+      hostname: app.potj.localhost
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: app-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: app
+spec:
+  parentRefs:
+    - name: app
+  hostnames: [app.potj.localhost]
+  rules:
+    - backendRefs:
+        - name: app
+          port: 80
+```
+
+From the host this is `https://app.potj.localhost:8443` (k3d maps 8443 to
+Traefik), from pods the same URL (see above).
+
+Trusting `haven-ca`: the root certificate is in Secret `haven-ca-root`, key
+`ca.crt`, in namespace `haven`. It is generated per cluster, so export it
+again after recreating the cluster:
+
+```bash
+kubectl -n haven get secret haven-ca-root -o jsonpath='{.data.ca\.crt}' | base64 -d > haven-ca.crt
+curl --cacert haven-ca.crt https://app.potj.localhost:8443/
+```
+
+Pods need a copy in their own namespace (Secrets cannot be mounted across
+namespaces); mount it and point `SSL_CERT_FILE` at it.
+
 Shared volume: a PVC with `accessModes: [ReadWriteMany]` (StorageClass `seaweedfs` is the default).
 
 ## Apple container cluster
@@ -118,6 +212,7 @@ Apple kernel, and the checker does not recognise the platform for CNCF.
 
 ```bash
 container cluster create --name potj --workers 3
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
 ./scripts/helm-deps.sh
 helm upgrade --install haven . -n haven --create-namespace --wait --timeout 15m \
   -f values-container-cluster.yaml
@@ -139,4 +234,10 @@ helm upgrade --install haven . -n haven --create-namespace --wait --timeout 15m 
   to `seaweedfs-filer.<namespace>.svc:8888`. `--wait` matters: the ClusterIssuers
   are post-install hooks and need the cert-manager webhook to be ready.
 - Loki stores logs on a 10Gi `seaweedfs` PersistentVolume (7-day retention); see `loki.singleBinary.persistence`. Changing persistence settings on an existing install requires `kubectl -n haven delete sts loki` before `helm upgrade`, because StatefulSet volume templates are immutable.
+- Gateway API CRDs are not part of this chart: k3s installs and upgrades
+  them (its `gateway-api-crd` HelmChart in `kube-system`), so their version
+  follows the k3s image in [k3d/cluster.yaml](k3d/cluster.yaml). Helm never
+  upgrades or deletes CRDs from a chart's `crds/` directory, and other
+  components may already own them, so the cluster provides them. Clusters
+  without them need the standard-channel CRDs installed before this chart.
 - SeaweedFS keeps its data in hostPaths under `/var/lib/seaweedfs` on the nodes it runs on.
