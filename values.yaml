@@ -202,6 +202,17 @@ traefik:
       entryPoints: ["web"]
 
 # -----------------------------------------------------------------------------
+# Kubernetes web UI (successor of the retired Kubernetes Dashboard).
+# http://headlamp.localhost:8080; log in with: kubectl create token headlamp -n haven
+# -----------------------------------------------------------------------------
+headlamp:
+  enabled: true
+  fullnameOverride: headlamp
+  serviceAccount:
+    name: headlamp
+  # The service account is bound to cluster-admin (chart default).
+
+# -----------------------------------------------------------------------------
 # Easy access to internal services from the Mac via http://<name>.localhost
 # (an Ingress per entry; Traefik routes on the Host header).
 # -----------------------------------------------------------------------------
@@ -212,3 +223,6 @@ localAccess:
     - name: loki          # -> http://loki.localhost:8080
       service: loki
       port: 3100
+    - name: headlamp      # -> http://headlamp.localhost:8080
+      service: headlamp
+      port: 80

@@ -40,3 +40,7 @@ dependencies:
     version: 43.0.0
     repository: https://traefik.github.io/charts
     condition: traefik.enabled
+  - name: headlamp
+    version: 0.46.0
+    repository: https://kubernetes-sigs.github.io/headlamp/
+    condition: headlamp.enabled

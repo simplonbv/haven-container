@@ -20,5 +20,8 @@ dependencies:
 - name: traefik
   repository: https://traefik.github.io/charts
   version: 43.0.0
-digest: sha256:cd5afffbc963ee52f87dab43ee9ba6ac0e0c702009211692a83a32a5d6f223ed
-generated: "2026-12-01T14:16:10.846575+01:00"
+- name: headlamp
+  repository: https://kubernetes-sigs.github.io/headlamp/
+  version: 0.46.0
+digest: sha256:b6abda6eab4e9b9e783dc907e7003f27b8a738c9d51315d3ab777c05c04b3c44
+generated: "2026-12-02T09:54:33.254136+01:00"
