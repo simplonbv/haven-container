@@ -15,3 +15,7 @@ traefik:
       nodePort: 30080
     websecure:
       nodePort: 30443
+# kind's CoreDNS has no coredns-custom import; localAccess.clusterDomains
+# then only gets the traefik-cluster Service, no DNS rewrite.
+localAccess:
+  coreDNSCustom: false

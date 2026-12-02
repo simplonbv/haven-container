@@ -24,6 +24,15 @@ cert-manager:
   crds:
     enabled: true
     keep: true
+  # Gateway API support: a Gateway annotated with
+  #   cert-manager.io/cluster-issuer: haven-ca
+  # gets a Certificate for every HTTPS listener (hostname + certificateRefs).
+  # Needs the Gateway API CRDs before cert-manager starts (k3s provides them).
+  config:
+    apiVersion: controller.config.cert-manager.io/v1alpha1
+    kind: ControllerConfiguration
+    gatewayAPI:
+      enabled: true
 
 # ClusterIssuers created by this chart (post-install hook, needs cert-manager).
 issuers:
@@ -178,8 +187,9 @@ seaweedfs-csi-driver:
   isDefaultStorageClass: true
 
 # -----------------------------------------------------------------------------
-# Ingress controller. Also counts towards "Automated HTTPS certificate
-# provisioning"; use cert-manager issuers above for the certificates.
+# Ingress and Gateway API controller. Also counts towards "Automated HTTPS
+# certificate provisioning"; use cert-manager issuers above for the
+# certificates.
 # -----------------------------------------------------------------------------
 traefik:
   enabled: true
@@ -188,6 +198,22 @@ traefik:
     enabled: true
     isDefaultClass: true
     name: traefik
+  providers:
+    kubernetesIngress:
+      enabled: true
+    # Gateway API (Gateway + HTTPRoute) from all namespaces. The standard
+    # channel CRDs come with k3s (its gateway-api-crd component, pinned by the
+    # k3s image in k3d/cluster.yaml); see README for other clusters.
+    # Gateway listeners must use Traefik's entrypoint ports: 8000 (HTTP,
+    # entrypoint web) and 8443 (HTTPS, entrypoint websecure).
+    kubernetesGateway:
+      enabled: true
+  # GatewayClass "traefik"; every app brings its own Gateway.
+  gatewayClass:
+    enabled: true
+    name: traefik
+  gateway:
+    enabled: false
   # LoadBalancer service: k3s' ServiceLB binds ports 80/443 on the nodes and
   # k3d maps them to 127.0.0.1:8080/8443 on the host (see k3d/cluster.yaml).
   service:
@@ -219,6 +245,15 @@ headlamp:
 localAccess:
   enabled: true
   domain: localhost
+  # Names under these domains resolve inside the cluster to the Service
+  # traefik-cluster (ports 80/8080 -> web, 443/8443 -> websecure), so
+  # https://<name>.potj.localhost:8443 works from pods exactly as from the
+  # host. Implemented with a CoreDNS rewrite in the k3s "coredns-custom"
+  # ConfigMap (kube-system); set coreDNSCustom to false on clusters other
+  # than k3s.
+  clusterDomains:
+    - potj.localhost
+  coreDNSCustom: true
   services:
     - name: loki          # -> http://loki.localhost:8080
       service: loki
