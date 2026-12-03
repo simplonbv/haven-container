@@ -10,3 +10,8 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 helm.sh/hook: post-install,post-upgrade
 helm.sh/hook-delete-policy: before-hook-creation
 {{- end -}}
+
+{{/* ClusterIP Service in front of Traefik used for localAccess.clusterDomains. */}}
+{{- define "haven-container.traefikClusterService" -}}
+traefik-cluster
+{{- end -}}

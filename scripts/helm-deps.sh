@@ -12,5 +12,6 @@ helm repo add fluent https://fluent.github.io/helm-charts --force-update
 helm repo add seaweedfs https://seaweedfs.github.io/seaweedfs/helm --force-update
 helm repo add seaweedfs-csi-driver https://seaweedfs.github.io/seaweedfs-csi-driver/helm --force-update
 helm repo add traefik https://traefik.github.io/charts --force-update
+helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/ --force-update
 
 helm dependency build .

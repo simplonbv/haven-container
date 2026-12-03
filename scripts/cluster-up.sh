@@ -41,6 +41,19 @@ fi
 kubectl config use-context "k3d-$CLUSTER"
 kubectl wait --for=condition=Ready nodes --all --timeout=5m
 
+# k3s installs the Gateway API CRDs (its gateway-api-crd component) shortly
+# after start; the chart's GatewayClass and cert-manager need them.
+echo "Waiting for the Gateway API CRDs"
+for crd in gatewayclasses gateways httproutes referencegrants; do
+  i=0
+  until kubectl get crd "$crd.gateway.networking.k8s.io" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -le 150 ] || { echo "Gateway API CRDs did not appear" >&2; exit 1; }
+    sleep 2
+  done
+  kubectl wait --for=condition=Established "crd/$crd.gateway.networking.k8s.io" --timeout=2m
+done
+
 ./scripts/helm-deps.sh
 helm upgrade --install haven . \
   --namespace haven --create-namespace \

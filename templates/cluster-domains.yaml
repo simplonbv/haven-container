@@ -1,0 +1,55 @@
+{{- if and .Values.localAccess.enabled .Values.traefik.enabled .Values.localAccess.clusterDomains }}
+# In-cluster entry point to Traefik with the same ports as on the host
+# (k3d maps 127.0.0.1:8080 -> 80 and 127.0.0.1:8443 -> 443), so
+# https://<name>.<cluster domain>:8443 works from pods exactly as from the host.
+# Names under localAccess.clusterDomains resolve to this Service (CoreDNS
+# rewrite below).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "haven-container.traefikClusterService" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: traefik
+    app.kubernetes.io/instance: {{ printf "%s-%s" .Release.Name .Release.Namespace | quote }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: web
+    - name: https
+      port: 443
+      targetPort: websecure
+    - name: http-host
+      port: 8080
+      targetPort: web
+    - name: https-host
+      port: 8443
+      targetPort: websecure
+{{- if .Values.localAccess.coreDNSCustom }}
+---
+# k3s imports *.override keys of this ConfigMap into the main CoreDNS server
+# block (https://docs.k3s.io/networking/networking-services#coredns).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+  labels:
+    {{- include "haven-container.labels" . | nindent 4 }}
+data:
+  haven-cluster-domains.override: |
+    {{- $target := printf "%s.%s.svc.cluster.local." (include "haven-container.traefikClusterService" .) .Release.Namespace }}
+    {{- range .Values.localAccess.clusterDomains }}
+    {{- $domain := trimSuffix "." . }}
+    # <name>.{{ $domain }} and {{ $domain }} -> {{ $target }}
+    rewrite stop {
+      name regex ^(.+\.)?{{ $domain | replace "." "\\." }}\.$ {{ $target }}
+      answer auto
+    }
+    {{- end }}
+{{- end }}
+{{- end }}
